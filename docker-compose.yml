@@ -27,6 +27,6 @@ services:
     ports:
       - "8000:8000"
     environment:
-       DATABASE_URL: postgresql://postgres:yourpassword@postgres:5432/cams_db
+       DATABASE_URL: postgresql+psycopg2://postgres:yourpassword@postgres:5432/cams_db
     depends_on:
       - postgres
