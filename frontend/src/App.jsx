@@ -857,6 +857,7 @@ function MainDashboard() {
   )
 }
 
+
 function AppContent() {
   const { user } = useAuth()
   if (!user) return <AuthModal />

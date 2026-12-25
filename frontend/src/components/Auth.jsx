@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 import { useAuth } from '../context/AuthContext'
-import { Eye, Mail, Lock, UserCheck, AlertCircle } from 'lucide-react'
+import { Eye, EyeOff, Mail, Lock, UserCheck, AlertCircle } from 'lucide-react'
 import axios from 'axios'
 
 const API_BASE = 'http://127.0.0.1:8000'
@@ -9,6 +9,7 @@ export default function AuthModal() {
   const [isRegister, setIsRegister] = useState(false)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
   const [role, setRole] = useState('Store Manager')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
@@ -97,13 +98,25 @@ export default function AuthModal() {
             <div className="relative">
               <Lock className="w-4 h-4 text-brand-muted absolute left-3 top-2.5" />
               <input
-                type="password"
+                type={showPassword ? 'text' : 'password'}
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••••••"
-                className="w-full bg-brand-canvas border border-brand-border rounded-xl pl-9 pr-3 py-2 text-xs text-brand-heading placeholder-brand-muted/70 focus:outline-none focus:border-brand-accent focus:bg-brand-surface transition"
+                className="w-full bg-brand-canvas border border-brand-border rounded-xl pl-9 pr-9 py-2 text-xs text-brand-heading placeholder-brand-muted/70 focus:outline-none focus:border-brand-accent focus:bg-brand-surface transition"
               />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                className="absolute right-3 top-2.5 text-brand-muted hover:text-brand-heading transition cursor-pointer"
+              >
+                {showPassword ? (
+                  <EyeOff className="w-4 h-4" />
+                ) : (
+                  <Eye className="w-4 h-4" />
+                )}
+              </button>
             </div>
           </div>
 
