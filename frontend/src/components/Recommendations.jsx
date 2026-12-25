@@ -1,61 +1,117 @@
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
-import { Lightbulb, AlertTriangle, CheckCircle2 } from 'lucide-react';
+import { Lightbulb, CheckCircle2, RefreshCw } from 'lucide-react'
+
+const API_BASE = 'http://127.0.0.1:8000'
 
 const Recommendations = () => {
-  const [recommendations, setRecommendations] = useState([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    fetchRecommendations();
-  }, []);
+  const [recommendations, setRecommendations] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState(null)
 
   const fetchRecommendations = async () => {
+    setLoading(true)
+    setError(null)
     try {
-      const response = await axios.get('http://127.0.0.1:8000/api/analytics/recommendations');
-      setRecommendations(response.data);
-      setLoading(false);
+      const response = await axios.get(
+        `${API_BASE}/api/analytics/recommendations`,
+      )
+      const data = Array.isArray(response.data)
+        ? response.data
+        : response.data?.recommendations || []
+      setRecommendations(data)
     } catch (err) {
-      console.error('Failed to load recommendations:', err);
-      setLoading(false);
+      console.error('Failed to load recommendations:', err)
+      setError('Could not load optimization insights.')
+    } finally {
+      setLoading(false)
     }
-  };
+  }
 
-  if (loading) return <div className="p-4">Loading optimization insights...</div>;
+  useEffect(() => {
+    fetchRecommendations()
+  }, [])
 
   return (
-    <div className="bg-white p-6 rounded-xl shadow-md w-full mt-8">
-      <div className="flex items-center gap-2 mb-4">
-        <Lightbulb className="w-6 h-6 text-amber-500" />
-        <h2 className="text-xl font-bold text-gray-800">Part 1: Optimization & Action Engine</h2>
+    <section className="bg-brand-surface border border-brand-border rounded-2xl p-6 shadow-card">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <div className="flex items-center gap-2.5">
+          <div className="w-8 h-8 rounded-xl bg-brand-amber/15 text-brand-amber flex items-center justify-center">
+            <Lightbulb className="w-4 h-4" />
+          </div>
+          <div>
+            <h3 className="text-sm font-bold text-brand-heading">
+              Optimization & Action Engine
+            </h3>
+            <p className="text-[11px] text-brand-muted">
+              Automated merchandising & placement insights
+            </p>
+          </div>
+        </div>
+
+        <button
+          onClick={fetchRecommendations}
+          className="p-1.5 rounded-lg bg-brand-canvas hover:bg-brand-border/60 border border-brand-border text-brand-muted hover:text-brand-heading transition"
+          title="Refresh recommendations"
+        >
+          <RefreshCw
+            className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`}
+          />
+        </button>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {recommendations.map((item) => (
-          <div key={item.product_id} className="border border-gray-200 rounded-lg p-4 bg-gray-50 flex flex-col justify-between">
-            <div>
-              <div className="flex justify-between items-center mb-2">
-                <span className="font-semibold text-gray-900">{item.product_name}</span>
-                <span className={`px-2 py-0.5 text-xs font-bold rounded ${
-                  item.composite_score >= 50 ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'
-                }`}>
-                  Score: {item.composite_score}
-                </span>
+      {loading ? (
+        <p className="text-xs text-brand-muted py-8 text-center">
+          Loading optimization insights...
+        </p>
+      ) : error ? (
+        <p className="text-xs text-brand-coral font-medium py-8 text-center">
+          {error}
+        </p>
+      ) : recommendations.length === 0 ? (
+        <p className="text-xs text-brand-muted py-8 text-center">
+          No recommendations available yet.
+        </p>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {recommendations.map((item, idx) => (
+            <div
+              key={item.product_id ?? idx}
+              className="border border-brand-border rounded-xl p-4 bg-brand-canvas flex flex-col justify-between"
+            >
+              <div>
+                <div className="flex justify-between items-start gap-2 mb-3">
+                  <span className="text-xs font-semibold text-brand-heading">
+                    {item.product_name}
+                  </span>
+                  <span
+                    className={`shrink-0 px-2 py-0.5 text-[10px] font-bold rounded-full ${
+                      item.composite_score >= 60
+                        ? 'bg-brand-teal/15 text-brand-teal'
+                        : item.composite_score >= 30
+                          ? 'bg-brand-amber/15 text-brand-amber'
+                          : 'bg-brand-coral/15 text-brand-coral'
+                    }`}
+                  >
+                    Score: {item.composite_score}
+                  </span>
+                </div>
+
+                <ul className="text-xs text-brand-muted space-y-2">
+                  {(item.recommendations || []).map((rec, i) => (
+                    <li key={i} className="flex items-start gap-2">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-brand-accent shrink-0 mt-0.5" />
+                      <span>{rec}</span>
+                    </li>
+                  ))}
+                </ul>
               </div>
-              <ul className="text-xs text-gray-600 space-y-2 mt-2">
-                {item.recommendations.map((rec, i) => (
-                  <li key={i} className="flex items-start gap-1.5">
-                    <CheckCircle2 className="w-4 h-4 text-blue-500 shrink-0 mt-0.5" />
-                    <span>{rec}</span>
-                  </li>
-                ))}
-              </ul>
             </div>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-};
+          ))}
+        </div>
+      )}
+    </section>
+  )
+}
 
 export default Recommendations;

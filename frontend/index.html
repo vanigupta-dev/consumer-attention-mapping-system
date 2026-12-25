@@ -4,10 +4,88 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Consumer Attention Mapping Dashboard</title>
-    <!-- Tailwind CSS CDN for instant styling -->
+
+    <!-- Google Font: Inter (matches clean modern dashboard typography) -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+
+    <!-- Tailwind CSS CDN -->
     <script src="https://cdn.tailwindcss.com"></script>
+
+    <!-- Theme Configuration (based on the Paces dashboard aesthetic) -->
+    <script>
+      tailwind.config = {
+        theme: {
+          extend: {
+            fontFamily: {
+              sans: ['Inter', 'ui-sans-serif', 'system-ui', 'sans-serif'],
+            },
+            colors: {
+              brand: {
+                canvas: '#F4F6FA',       // Main light gray-blue workspace background
+                surface: '#FFFFFF',      // Clean white cards & topbar
+                border: '#E6EAF2',       // Subtle card/divider border
+                sidebar: '#2F3654',      // Deep slate-indigo sidebar base
+                sidebarLight: '#49527A', // Lighter gradient stop / active pill
+                sidebarText: '#A8B0CF',  // Muted sidebar link text
+                heading: '#1F2937',      // Dark charcoal titles & KPI numbers
+                muted: '#7B8499',        // Secondary labels & timestamps
+                teal: '#36B39A',         // Positive trends, charts & "In Stock" badge
+                amber: '#F3A952',        // Donut warning segment & "Low Stock" badge
+                coral: '#F06A6A',        // Negative trends & notification badge
+                accent: '#5B6CE6',       // Primary icon tint / highlight
+              },
+            },
+            boxShadow: {
+              card: '0 1px 3px 0 rgba(31, 41, 55, 0.04), 0 1px 2px -1px rgba(31, 41, 55, 0.03)',
+            },
+          },
+        },
+      };
+    </script>
+
+    <!-- Subtle Global Styling (scrollbars, smooth font rendering, theme CSS variables) -->
+    <style>
+      :root {
+        --bg-canvas: #F4F6FA;
+        --bg-sidebar-start: #2A304C;
+        --bg-sidebar-end: #4A5174;
+        --color-teal: #36B39A;
+        --color-amber: #F3A952;
+        --color-coral: #F06A6A;
+        --color-accent: #5B6CE6;
+      }
+
+      body {
+        font-family: 'Inter', ui-sans-serif, system-ui, sans-serif;
+        background-color: var(--bg-canvas);
+        color: #1F2937;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+      }
+
+      /* Sleek minimal scrollbar matching the dashboard UI */
+      ::-webkit-scrollbar {
+        width: 6px;
+        height: 6px;
+      }
+      ::-webkit-scrollbar-track {
+        background: transparent;
+      }
+      ::-webkit-scrollbar-thumb {
+        background: #CBD2E1;
+        border-radius: 9999px;
+      }
+      ::-webkit-scrollbar-thumb:hover {
+        background: #9AA5BD;
+      }
+    </style>
   </head>
-  <body class="bg-gray-50 text-gray-900">
+  <body class="bg-brand-canvas text-brand-heading antialiased selection:bg-brand-accent/20 selection:text-brand-heading">
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>

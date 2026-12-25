@@ -1,0 +1,83 @@
+/* =========================================================
+   Consumer Attention Mapping System — Global Styles
+   Matches the light Paces dashboard theme in index.html
+   ========================================================= */
+
+:root {
+  --bg-canvas: #F4F6FA;
+  --bg-surface: #FFFFFF;
+  --border-subtle: #E6EAF2;
+  --bg-sidebar-start: #2A304C;
+  --bg-sidebar-end: #49527A;
+  --text-heading: #1F2937;
+  --text-muted: #7B8499;
+  --color-teal: #36B39A;
+  --color-amber: #F3A952;
+  --color-coral: #F06A6A;
+  --color-accent: #5B6CE6;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  background-color: var(--bg-canvas);
+  color: var(--text-heading);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Smooth range slider thumb styling */
+input[type='range'] {
+  cursor: pointer;
+}
+
+/* Clean custom scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #CBD2E1;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #9AA5BD;
+}
+
+/* Print / PDF Fallback Styling (used if window.print() triggers) */
+@media print {
+  aside,
+  header button {
+    display: none !important;
+  }
+
+  body,
+  main {
+    background: #FFFFFF !important;
+    padding: 0 !important;
+  }
+
+  section {
+    box-shadow: none !important;
+    break-inside: avoid;
+  }
+}
