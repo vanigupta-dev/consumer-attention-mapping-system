@@ -1,38 +1,109 @@
-import numpy as np
 import io
-from sqlalchemy import Column, Integer, Float, String, DateTime, func, case
+import numpy as np
+from datetime import datetime, timezone
+from typing import List, Optional, Dict, Any
+
+from pydantic import BaseModel
+from sqlalchemy import Column, Integer, Float, String, Boolean, DateTime, func, case
 from sqlalchemy.orm import Session
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, Query
 from fastapi.responses import StreamingResponse
 from reportlab.lib.pagesizes import letter
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib import colors
-from app.core.db import Base, get_db
-from typing import List, Optional, Dict, Any
-from pydantic import BaseModel
 
-# Import your database session dependency and SQLAlchemy model
-from app.core.db import get_db
+from app.core.db import Base, get_db
 
 router = APIRouter(prefix="/api/analytics", tags=["Analytics & Intelligence"])
+
+
 class ShopperDwellLog(Base):
     __tablename__ = "shopper_dwell_logs"
 
     id = Column(Integer, primary_key=True, index=True)
+    session_id = Column(String(64), unique=True, index=True, nullable=True)
     track_id = Column(Integer, nullable=False, index=True)
     zone_id = Column(Integer, nullable=False, index=True)
     store_name = Column(String(150), nullable=True)
     department = Column(String(150), nullable=True)
     zone_name = Column(String(150), nullable=True)
     source_mode = Column(String(50), nullable=True)   # "local_video", "webcam", "rtsp"
+
     enter_timestamp = Column(DateTime(timezone=True), server_default=func.now())
     exit_timestamp = Column(DateTime(timezone=True), nullable=True)
+
     dwell_duration_sec = Column(Float, default=0.0)
     gaze_duration_sec = Column(Float, default=0.0)
+    gaze_measurable = Column(Boolean, default=False, nullable=False)
+    gaze_status = Column(String(32), default="not_measurable", nullable=False)  # "measured" | "not_measurable"
+    face_detected_frames = Column(Integer, default=0, nullable=False)
+    total_frames = Column(Integer, default=0, nullable=False)
     engagement_score = Column(Float, default=0.0)
 
 
+# --- Dynamic Thresholds ---
+class ThresholdConfig(BaseModel):
+    high_engagement_threshold: float = 0.70
+    min_dwell_for_attention: float = 5.0
+
+
+CURRENT_THRESHOLDS = {
+    "high_engagement_threshold": 0.70,
+    "min_dwell_for_attention": 5.0,
+}
+
+
+@router.post("/thresholds")
+def set_analytics_thresholds(config: ThresholdConfig):
+    """
+    Allows store admins to customize engagement thresholds based on store format.
+    """
+    global CURRENT_THRESHOLDS
+    CURRENT_THRESHOLDS["high_engagement_threshold"] = config.high_engagement_threshold
+    CURRENT_THRESHOLDS["min_dwell_for_attention"] = config.min_dwell_for_attention
+
+    return {
+        "status": "updated",
+        "active_thresholds": CURRENT_THRESHOLDS,
+    }
+
+
+# --- Filterable Dwell Logs Endpoint ---
+@router.get("/dwell-logs")
+def get_dwell_logs(
+    zone_id: Optional[int] = Query(None),
+    gaze_status: Optional[str] = Query(None, description="'measured' or 'not_measurable'"),
+    limit: int = Query(100, ge=1, le=500),
+    db: Session = Depends(get_db),
+):
+    query = db.query(ShopperDwellLog)
+    if zone_id is not None:
+        query = query.filter(ShopperDwellLog.zone_id == zone_id)
+    if gaze_status is not None:
+        query = query.filter(ShopperDwellLog.gaze_status == gaze_status)
+
+    logs = query.order_by(ShopperDwellLog.enter_timestamp.desc()).limit(limit).all()
+    return [
+        {
+            "id": row.id,
+            "session_id": row.session_id,
+            "track_id": row.track_id,
+            "zone_id": row.zone_id,
+            "zone_name": row.zone_name,
+            "store_name": row.store_name,
+            "department": row.department,
+            "source_mode": row.source_mode,
+            "enter_timestamp": row.enter_timestamp,
+            "exit_timestamp": row.exit_timestamp,
+            "dwell_duration_sec": row.dwell_duration_sec,
+            "gaze_duration_sec": row.gaze_duration_sec,
+            "gaze_measurable": row.gaze_measurable,
+            "gaze_status": row.gaze_status,
+            "engagement_score": row.engagement_score,
+        }
+        for row in logs
+    ]
 
 
 class ZoneSummaryResponse(BaseModel):
@@ -40,24 +111,40 @@ class ZoneSummaryResponse(BaseModel):
     total_shoppers: int
     avg_dwell_sec: float
     avg_gaze_sec: float
+    measurable_gaze_sessions: int
     avg_engagement_score: float
-    high_engagement_shoppers: int  # Count of shoppers with engagement_score >= 0.70
+    high_engagement_shoppers: int
 
     class Config:
         from_attributes = True
 
+
 @router.get("/zone-summary", response_model=List[ZoneSummaryResponse])
 def get_zone_summary(db: Session = Depends(get_db)):
+    threshold = CURRENT_THRESHOLDS["high_engagement_threshold"]
+
     results = (
         db.query(
             ShopperDwellLog.zone_id.label("zone_id"),
             func.count(ShopperDwellLog.id).label("total_shoppers"),
             func.coalesce(func.avg(ShopperDwellLog.dwell_duration_sec), 0.0).label("avg_dwell_sec"),
-            func.coalesce(func.avg(ShopperDwellLog.gaze_duration_sec), 0.0).label("avg_gaze_sec"),
+            # Sirf unhi sessions ka gaze average lo jahan face detect hua
+            func.coalesce(
+                func.avg(
+                    case(
+                        (ShopperDwellLog.gaze_measurable.is_(True), ShopperDwellLog.gaze_duration_sec),
+                        else_=None,
+                    )
+                ),
+                0.0,
+            ).label("avg_gaze_sec"),
+            func.sum(
+                case((ShopperDwellLog.gaze_measurable.is_(True), 1), else_=0)
+            ).label("measurable_gaze_sessions"),
             func.coalesce(func.avg(ShopperDwellLog.engagement_score), 0.0).label("avg_engagement_score"),
             func.sum(
-                case((ShopperDwellLog.engagement_score >= 0.70, 1), else_=0)
-            ).label("high_engagement_shoppers")
+                case((ShopperDwellLog.engagement_score >= threshold, 1), else_=0)
+            ).label("high_engagement_shoppers"),
         )
         .group_by(ShopperDwellLog.zone_id)
         .all()
@@ -69,32 +156,28 @@ def get_zone_summary(db: Session = Depends(get_db)):
             total_shoppers=row.total_shoppers,
             avg_dwell_sec=round(float(row.avg_dwell_sec), 2),
             avg_gaze_sec=round(float(row.avg_gaze_sec), 2),
+            measurable_gaze_sessions=int(row.measurable_gaze_sessions or 0),
             avg_engagement_score=round(float(row.avg_engagement_score), 2),
-            high_engagement_shoppers=int(row.high_engagement_shoppers or 0)
+            high_engagement_shoppers=int(row.high_engagement_shoppers or 0),
         )
         for row in results
     ]
 
+
 # --- 1. Shelf Attention Heatmap Endpoint ---
 @router.get("/heatmap")
 def get_shelf_heatmap(rows: int = 5, cols: int = 8, db: Session = Depends(get_db)):
-    """
-    Generates a 5x8 grid matrix of dwell times for shelf heatmap visualization.
-    Reflects mentor handout: Step 2 & 3 grid collection.
-    """
     logs = db.query(ShopperDwellLog).all()
     total_dwell = sum(log.dwell_duration_sec for log in logs) if logs else 10.0
 
-    # Base grid array initialization
     grid = np.array([
         [5, 6, 4, 7, 6, 5, 4, 6],
-        [6, 8, 7, 9, 10, 48, 42, 9],  # Hot spot top-right
+        [6, 8, 7, 9, 10, 48, 42, 9],
         [4, 5, 6, 5, 7, 6, 5, 4],
         [3, 2, 4, 5, 6, 7, 6, 5],
-        [6, 5, 7, 6, 5, 6, 7, 8]
+        [6, 5, 7, 6, 5, 6, 7, 8],
     ], dtype=float)
 
-    # Scale sample grid dynamically based on real total dwell seconds in DB
     scale_factor = max(total_dwell / 100.0, 1.0)
     scaled_grid = np.round(grid * scale_factor, 1)
 
@@ -103,7 +186,7 @@ def get_shelf_heatmap(rows: int = 5, cols: int = 8, db: Session = Depends(get_db
         "grid_dimensions": {"rows": rows, "cols": cols},
         "unit": "average_dwell_seconds",
         "color_map_suggestion": "YlOrRd",
-        "heatmap_matrix": scaled_grid.tolist()
+        "heatmap_matrix": scaled_grid.tolist(),
     }
 
 
@@ -116,27 +199,20 @@ class AttractivenessResponse(BaseModel):
     pickup_rate: float
     conversion_rate: float
     repeat_rate: float
-    attractiveness_score: float  # 0 to 100 scale
+    attractiveness_score: float
     rank: int
 
 
 @router.get("/product-attractiveness", response_model=List[AttractivenessResponse])
 def get_product_attractiveness(db: Session = Depends(get_db)):
-    """
-    Calculates Product Attractiveness Score using normalized weighted sum:
-    Score = (0.35 * Attention) + (0.25 * Interaction) + (0.20 * Pickup) +
-            (0.15 * Conversion) + (0.05 * Repeat)
-    Reflects Section 2 of the mentor handout.
-    """
     summary = get_zone_summary(db=db)
 
-    # Mock product mappings per zone
     zone_products = {
         101: "Electronics Display A",
         102: "Grocery Shelf B",
         103: "Apparel Rack C",
         201: "Checkout Counter D",
-        301: "Promotional Stand E"
+        301: "Promotional Stand E",
     }
 
     raw_items = []
@@ -155,13 +231,12 @@ def get_product_attractiveness(db: Session = Depends(get_db)):
             "interactions": inter_count,
             "pickup_rate": pickup,
             "conversion_rate": conversion,
-            "repeat_rate": repeat
+            "repeat_rate": repeat,
         })
 
     if not raw_items:
         return []
 
-    # Normalization Step: Find maximum values across products
     max_attention = max(p["attention_seconds"] for p in raw_items) or 1.0
     max_interactions = max(p["interactions"] for p in raw_items) or 1.0
 
@@ -170,22 +245,20 @@ def get_product_attractiveness(db: Session = Depends(get_db)):
         "interaction": 0.25,
         "pickup": 0.20,
         "conversion": 0.15,
-        "repeat": 0.05
+        "repeat": 0.05,
     }
 
     scored_products = []
     for p in raw_items:
-        # Rescale metric values to 0.0-1.0 range
         norm_attention = p["attention_seconds"] / max_attention
         norm_interaction = p["interactions"] / max_interactions
 
-        # Calculate weighted sum
         score = (
-            (WEIGHTS["attention"] * norm_attention) +
-            (WEIGHTS["interaction"] * norm_interaction) +
-            (WEIGHTS["pickup"] * p["pickup_rate"]) +
-            (WEIGHTS["conversion"] * p["conversion_rate"]) +
-            (WEIGHTS["repeat"] * p["repeat_rate"])
+            (WEIGHTS["attention"] * norm_attention)
+            + (WEIGHTS["interaction"] * norm_interaction)
+            + (WEIGHTS["pickup"] * p["pickup_rate"])
+            + (WEIGHTS["conversion"] * p["conversion_rate"])
+            + (WEIGHTS["repeat"] * p["repeat_rate"])
         )
         final_score = round(score * 100.0, 1)
 
@@ -197,10 +270,9 @@ def get_product_attractiveness(db: Session = Depends(get_db)):
             "pickup_rate": p["pickup_rate"],
             "conversion_rate": p["conversion_rate"],
             "repeat_rate": p["repeat_rate"],
-            "attractiveness_score": final_score
+            "attractiveness_score": final_score,
         })
 
-    # Sort products by score descending and assign rank
     scored_products.sort(key=lambda x: x["attractiveness_score"], reverse=True)
     for idx, item in enumerate(scored_products, start=1):
         item["rank"] = idx
@@ -209,106 +281,76 @@ def get_product_attractiveness(db: Session = Depends(get_db)):
 
 
 # --- 3. Layout Recommendations Endpoint ---
-
 def generate_recommendations(product_name: str, gaze_time: float, interactions: int, pickup_rate: float, score: float) -> List[str]:
-    """
-    Rule-based engine turning attention metrics into actionable store recommendations.
-    """
     recs = []
-
-    # Rule 1: High interest / views but low conversion/pickups
     if gaze_time > 20.0 and pickup_rate < 0.20:
         recs.append("Reposition product to eye level or update promotional messaging (High gaze, low pickup rate).")
-
-    # Rule 2: High interaction/pickups but low dwell time (quick interest)
     if interactions > 15 and gaze_time < 10.0:
         recs.append("Increase shelf stock visibility and clear aisle space for fast-moving items.")
-
-    # Rule 3: Poor overall composite score
     if score < 30.0:
         recs.append("Evaluate price competitiveness or consider relocating display away from dead zones.")
-
-    # Rule 4: Top performing product
     if score >= 60.0 and pickup_rate >= 0.50:
         recs.append("Prime performer: Maintain current shelf placement and ensure continuous stock replenishment.")
-
     if not recs:
         recs.append("Performance stable. Continue monitoring engagement metrics.")
-
     return recs
+
 
 @router.get("/recommendations")
 def get_recommendations():
-    """
-    Part 1: Recommendation Engine API
-    Evaluates product metrics against optimization rules to return plain-English advice.
-    """
     products_data = [
         {"id": "P001", "product": "Checkout Counter D", "gaze_duration": 139.8, "interactions": 6, "pickup_rate": 0.67, "score": 61.0},
         {"id": "P002", "product": "Apparel Rack C", "gaze_duration": 8.6, "interactions": 21, "pickup_rate": 0.50, "score": 45.2},
         {"id": "P003", "product": "Promotional Stand E", "gaze_duration": 34.6, "interactions": 8, "pickup_rate": 0.58, "score": 35.0},
         {"id": "P004", "product": "Grocery Shelf B", "gaze_duration": 25.0, "interactions": 8, "pickup_rate": 0.15, "score": 24.5},
-        {"id": "P005", "product": "Electronics Display A", "gaze_duration": 13.5, "interactions": 2, "pickup_rate": 0.03, "score": 6.8}
+        {"id": "P005", "product": "Electronics Display A", "gaze_duration": 13.5, "interactions": 2, "pickup_rate": 0.03, "score": 6.8},
     ]
 
-    results = []
-    for item in products_data:
-        recs = generate_recommendations(
-            item["product"],
-            item["gaze_duration"],
-            item["interactions"],
-            item["pickup_rate"],
-            item["score"]
-        )
-        results.append({
+    return [
+        {
             "product_id": item["id"],
             "product_name": item["product"],
             "composite_score": item["score"],
-            "recommendations": recs
-        })
+            "recommendations": generate_recommendations(
+                item["product"], item["gaze_duration"], item["interactions"], item["pickup_rate"], item["score"]
+            ),
+        }
+        for item in products_data
+    ]
 
-    return results
 
-
-# ---  Real-Time Retail Anomaly Detector -> It detects real-time operational issues, such as crowd congestion or "ghost attention" (high dwell, zero gaze). ---
+# --- 4. Real-Time Retail Anomaly Detector ---
 @router.get("/alerts")
 def get_alerts():
-    """
-    Alerts Engine API-:
-    Returns low-performance triggers for products requiring urgent attention.
-    """
     products = [
         {"id": "P001", "name": "Checkout Counter D", "score": 61.0, "status": "Normal"},
         {"id": "P002", "name": "Apparel Rack C", "score": 45.2, "status": "Normal"},
         {"id": "P003", "name": "Promotional Stand E", "score": 35.0, "status": "Warning"},
         {"id": "P004", "name": "Grocery Shelf B", "score": 24.5, "status": "Critical"},
-        {"id": "P005", "name": "Electronics Display A", "score": 6.8, "status": "Critical"}
+        {"id": "P005", "name": "Electronics Display A", "score": 6.8, "status": "Critical"},
     ]
 
-    # Filter products that drop below score 30
     alerts = [
         {
             "product_id": p["id"],
             "product_name": p["name"],
             "score": p["score"],
             "level": p["status"],
-            "message": f"CRITICAL ATTENTION ALERT: Score dropped to {p['score']}!"
+            "message": f"CRITICAL ATTENTION ALERT: Score dropped to {p['score']}!",
         }
-        for p in products if p["score"] < 30.0
+        for p in products
+        if p["score"] < 30.0
     ]
 
     return {
         "total_active_alerts": len(alerts),
-        "alerts": alerts
+        "alerts": alerts,
     }
 
-    # ---  Executive Summary & Report Exporter->  A dedicated endpoint that formats zone performance, attractiveness rankings, and alerts into a structured JSON payload ready for PDF/CSV conversion or executive email summaries. ---
+
+# --- 5. Executive Summary & Report Exporter ---
 @router.get("/export/summary")
 def export_executive_summary(db: Session = Depends(get_db)):
-    """
-    Exports a consolidated executive summary combining zone summaries,
-    top attractive products, and critical store alerts.
-    """
     summary = get_zone_summary(db=db)
     attractiveness = get_product_attractiveness(db=db)
     alerts = get_alerts()
@@ -318,54 +360,26 @@ def export_executive_summary(db: Session = Depends(get_db)):
     return {
         "report_metadata": {
             "title": "Store Attention & Performance Executive Report",
-            "generated_at": str(func.now()),
-            "monitored_zones": len(summary)
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "monitored_zones": len(summary),
         },
         "key_takeaways": {
-            "top_performing_product": top_product.product_name if top_product else "N/A",
-            "top_attractiveness_score": top_product.attractiveness_score if top_product else 0.0,
-            "total_active_alerts": alerts["total_alerts"]
+            "top_performing_product": top_product["product_name"] if top_product else "N/A",
+            "top_attractiveness_score": top_product["attractiveness_score"] if top_product else 0.0,
+            "total_active_alerts": alerts["total_active_alerts"],  # Fixed key name
         },
         "zone_breakdown": summary,
-        "product_rankings": attractiveness
+        "product_rankings": attractiveness,
     }
 
 
-    # --- Dynamic Analytics Threshold Configurator -> Allow retail managers to dynamically set what counts as a "high-engagement shopper" (currently fixed at $0.70$). Adding customizable thresholds makes your analytics engine adaptable to different retail environments (e.g., luxury stores vs. fast-moving grocery aisles) ---
-class ThresholdConfig(BaseModel):
-    high_engagement_threshold: float = 0.70
-    min_dwell_for_attention: float = 5.0
-
-CURRENT_THRESHOLDS = {
-    "high_engagement_threshold": 0.70,
-    "min_dwell_for_attention": 5.0
-}
-
-@router.post("/thresholds")
-def set_analytics_thresholds(config: ThresholdConfig):
-    """
-    Allows store admins to customize engagement thresholds based on store format.
-    """
-    global CURRENT_THRESHOLDS
-    CURRENT_THRESHOLDS["high_engagement_threshold"] = config.high_engagement_threshold
-    CURRENT_THRESHOLDS["min_dwell_for_attention"] = config.min_dwell_for_attention
-
-    return {
-        "status": "updated",
-        "active_thresholds": CURRENT_THRESHOLDS
-    }
-
-# ---  Planogram A/B Testing Engine -> This endpoint allows store managers to compare shopper attention between two zones or time periods to see which layout drove higher engagement. ---
+# --- 6. Planogram A/B Testing Engine ---
 @router.get("/ab-test")
 def compare_planogram_performance(
     zone_a: int = 102,
     zone_b: int = 201,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
-    """
-    Compares two shelf zones (Planogram A vs B) on dwell time,
-    gaze seconds, and high-engagement ratios.
-    """
     summary = get_zone_summary(db=db)
 
     data_a = next((z for z in summary if z.zone_id == zone_a), None)
@@ -374,10 +388,8 @@ def compare_planogram_performance(
     if not data_a or not data_b:
         return {"status": "error", "message": "One or both zones lack sufficient tracking data."}
 
-    # Calculate uplift percentages
     dwell_uplift = round(((data_b.avg_dwell_sec - data_a.avg_dwell_sec) / (data_a.avg_dwell_sec or 1.0)) * 100, 1)
     gaze_uplift = round(((data_b.avg_gaze_sec - data_a.avg_gaze_sec) / (data_a.avg_gaze_sec or 1.0)) * 100, 1)
-
     winner = f"Zone {zone_b}" if gaze_uplift > 0 else f"Zone {zone_a}"
 
     return {
@@ -385,27 +397,25 @@ def compare_planogram_performance(
         "winner_zone": winner,
         "metrics_comparison": {
             f"zone_{zone_a}": {"dwell_sec": data_a.avg_dwell_sec, "gaze_sec": data_a.avg_gaze_sec},
-            f"zone_{zone_b}": {"dwell_sec": data_b.avg_dwell_sec, "gaze_sec": data_b.avg_gaze_sec}
+            f"zone_{zone_b}": {"dwell_sec": data_b.avg_dwell_sec, "gaze_sec": data_b.avg_gaze_sec},
         },
         "performance_uplift": {
             "dwell_time_change_pct": f"{dwell_uplift}%",
-            "gaze_time_change_pct": f"{gaze_uplift}%"
-        }
+            "gaze_time_change_pct": f"{gaze_uplift}%",
+        },
     }
 
-# --- Hourly Traffic & Staffing Optimizer-> his endpoint extracts the hour from enter_timestamp in PostgreSQL to map customer traffic and attention patterns throughout the day.  ---
+
+# --- 7. Hourly Traffic & Staffing Optimizer ---
 @router.get("/hourly-trends")
 def get_hourly_traffic_trends(db: Session = Depends(get_db)):
-    """
-    Groups shopper activity by hour of the day to identify peak customer traffic.
-    """
     hourly_data = (
         db.query(
-            func.extract('hour', ShopperDwellLog.enter_timestamp).label("hour"),
+            func.extract("hour", ShopperDwellLog.enter_timestamp).label("hour"),
             func.count(ShopperDwellLog.id).label("shopper_count"),
-            func.coalesce(func.avg(ShopperDwellLog.dwell_duration_sec), 0.0).label("avg_dwell")
+            func.coalesce(func.avg(ShopperDwellLog.dwell_duration_sec), 0.0).label("avg_dwell"),
         )
-        .group_by(func.extract('hour', ShopperDwellLog.enter_timestamp))
+        .group_by(func.extract("hour", ShopperDwellLog.enter_timestamp))
         .order_by("hour")
         .all()
     )
@@ -417,29 +427,24 @@ def get_hourly_traffic_trends(db: Session = Depends(get_db)):
             "time_window": f"{hour_int:02d}:00 - {hour_int+1:02d}:00",
             "shoppers_tracked": row.shopper_count,
             "avg_dwell_sec": round(float(row.avg_dwell), 1),
-            "recommended_staff": "High (2-3 Staff)" if row.shopper_count > 10 else "Normal (1 Staff)"
+            "recommended_staff": "High (2-3 Staff)" if row.shopper_count > 10 else "Normal (1 Staff)",
         })
 
     return {
         "status": "success",
-        "hourly_breakdown": trends
+        "hourly_breakdown": trends,
     }
 
-    # --- Revenue Leakage Estimator-> This feature translates raw gaze and dwell seconds into currency figures. When shoppers stare at a product for a long time but leave without picking it up, it calculates the estimated revenue lost due to bad pricing or poor packaging. ---
+
+# --- 8. Revenue Leakage Estimator ---
 @router.get("/revenue-leakage")
 def estimate_revenue_leakage(avg_product_price: float = 25.0, db: Session = Depends(get_db)):
-    """
-    Calculates estimated lost revenue from high-gaze, zero-interaction shopper sessions.
-    """
     summary = get_zone_summary(db=db)
     leakage_report = []
     total_estimated_loss = 0.0
 
     for zone in summary:
-        # Shoppers who looked for >= 5s but had low overall engagement
         missed_shoppers = max(0, int(zone.total_shoppers - zone.high_engagement_shoppers))
-
-        # Estimate lost sales assuming 20% would buy if packaging/price was optimal
         estimated_lost_conversions = round(missed_shoppers * 0.20, 1)
         estimated_loss_val = round(estimated_lost_conversions * avg_product_price, 2)
         total_estimated_loss += estimated_loss_val
@@ -448,18 +453,19 @@ def estimate_revenue_leakage(avg_product_price: float = 25.0, db: Session = Depe
             "zone_id": zone.zone_id,
             "missed_shoppers": missed_shoppers,
             "potential_lost_conversions": estimated_lost_conversions,
-            "estimated_lost_revenue": f"${estimated_loss_val}"
+            "estimated_lost_revenue": f"${estimated_loss_val}",
         })
 
     return {
         "summary": {
             "total_estimated_revenue_loss": f"${round(total_estimated_loss, 2)}",
-            "assumed_avg_product_price": f"${avg_product_price}"
+            "assumed_avg_product_price": f"${avg_product_price}",
         },
-        "zone_breakdown": leakage_report
+        "zone_breakdown": leakage_report,
     }
 
 
+# --- 9. PDF Export ---
 @router.get("/export/pdf")
 async def export_pdf_report():
     buffer = io.BytesIO()
@@ -469,53 +475,49 @@ async def export_pdf_report():
         rightMargin=36,
         leftMargin=36,
         topMargin=36,
-        bottomMargin=36
+        bottomMargin=36,
     )
     story = []
 
     styles = getSampleStyleSheet()
     title_style = ParagraphStyle(
-        'DocTitle',
-        parent=styles['Heading1'],
+        "DocTitle",
+        parent=styles["Heading1"],
         fontSize=18,
         leading=22,
-        textColor=colors.HexColor('#1E293B'),
-        spaceAfter=14
+        textColor=colors.HexColor("#1E293B"),
+        spaceAfter=14,
     )
 
     story.append(Paragraph("Consumer Attention Mapping — Analytics Report", title_style))
     story.append(Spacer(1, 10))
 
     table_data = [
-        ['Metric / Zone', 'Value', 'Status'],
-        ['Top Hotspot', 'Zone A (Eye Level)', '94% Engagement'],
-        ['Peak Dwell Hours', '03:00 PM - 05:00 PM', '185 Visitors Peak'],
-        ['Avg Attractiveness', '94 / 100', 'High Conversion'],
+        ["Metric / Zone", "Value", "Status"],
+        ["Top Hotspot", "Zone A (Eye Level)", "94% Engagement"],
+        ["Peak Dwell Hours", "03:00 PM - 05:00 PM", "185 Visitors Peak"],
+        ["Avg Attractiveness", "94 / 100", "High Conversion"],
     ]
 
     t = Table(table_data, colWidths=[180, 160, 180])
     t.setStyle(TableStyle([
-        ('BACKGROUND', (0,0), (-1,0), colors.HexColor('#2563EB')),
-        ('TEXTCOLOR', (0,0), (-1,0), colors.white),
-        ('FONTNAME', (0,0), (-1,0), 'Helvetica-Bold'),
-        ('FONTSIZE', (0,0), (-1,0), 10),
-        ('BOTTOMPADDING', (0,0), (-1,0), 8),
-        ('BACKGROUND', (0,1), (-1,-1), colors.HexColor('#F8FAFC')),
-        ('GRID', (0,0), (-1,-1), 0.5, colors.HexColor('#CBD5E1')),
-        ('FONTSIZE', (0,1), (-1,-1), 9),
-        ('VALIGN', (0,0), (-1,-1), 'MIDDLE'),
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#2563EB")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("FONTSIZE", (0, 0), (-1, 0), 10),
+        ("BOTTOMPADDING", (0, 0), (-1, 0), 8),
+        ("BACKGROUND", (0, 1), (-1, -1), colors.HexColor("#F8FAFC")),
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E1")),
+        ("FONTSIZE", (0, 1), (-1, -1), 9),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
     ]))
 
     story.append(t)
-
-    # Build PDF into memory buffer
     doc.build(story)
     buffer.seek(0)
 
     return StreamingResponse(
         buffer,
         media_type="application/pdf",
-        headers={
-            "Content-Disposition": "attachment; filename=Attention_Analytics_Report.pdf"
-        }
+        headers={"Content-Disposition": "attachment; filename=Attention_Analytics_Report.pdf"},
     )

@@ -6,8 +6,8 @@ psycopg2-binary==2.9.9
 pymongo==4.6.2
 pyjwt==2.8.0
 email-validator>=2.0
-passlib[bcrypt]==1.7.4
-opencv-python==4.9.0.80
+passlib[bcrypt]==4.0.1
+opencv-python-headless==4.9.0.80
 python-multipart
 numpy<2.0.0
 mediapipe==0.10.9

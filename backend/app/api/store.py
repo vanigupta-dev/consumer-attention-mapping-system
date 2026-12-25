@@ -34,17 +34,15 @@ def create_store(store_data: StoreCreateSchema, db: Session = Depends(get_db)):
     db.refresh(new_store)
     return new_store
 
+
 @router.get("/stores/{store_id}/shelves")
 def get_shelves(store_id: str, db: Session = Depends(get_db)):
-    return db.query(models.Shelf).filter(models.Shelf.store_id == store_id).all()
-
-@router.post("/stores/{store_id}/shelves", dependencies=[Depends(require_manager)])
-def create_shelf(store_id: str, shelf_data: ShelfCreateSchema, db: Session = Depends(get_db)):
     store = db.query(models.Store).filter(models.Store.id == store_id).first()
     if not store:
         raise HTTPException(status_code=404, detail="Target Retail Store instance not found")
+    return db.query(models.Shelf).filter(models.Shelf.store_id == store_id).all()
 
-    zones_json = [zone.dict() for zone in shelf_data.zones]
+    zones_json = [zone.model_dump() for zone in shelf_data.zones]
     new_shelf = models.Shelf(store_id=store_id, shelf_name=shelf_data.shelf_name, zones=zones_json)
     db.add(new_shelf)
     db.commit()
