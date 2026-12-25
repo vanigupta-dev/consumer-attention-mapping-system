@@ -3,14 +3,13 @@ from fastapi import FastAPI, HTTPException, Depends, Response
 from pydantic import BaseModel
 from contextlib import asynccontextmanager
 from sqlalchemy.orm import Session
-from fastapi.responses import Response
 from fastapi.middleware.cors import CORSMiddleware
-
 from app.models.analytics import ShopperDwellLog
+from app.api import auth, store
 from app.models import analytics
 from app.services.video import ThreadedVideoIngest, SOURCE_TO_ZONE_ID
 from app.core.db import engine, Base, get_db
-from app.api import auth, store
+
 
 
 LOCAL_VIDEO_LIBRARY = {
@@ -103,7 +102,8 @@ or the local video loops. Watch terminal for `[DB LOG]` lines.
 app = FastAPI(
     title="Consumer Attention Mapping System",
     description=description,
-    version="3.1.0"
+    version="3.1.0",
+    lifespan=lifespan_context,
 )
 
 # Enable CORS for React frontend
