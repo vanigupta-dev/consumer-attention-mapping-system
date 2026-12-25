@@ -1,5 +1,5 @@
 import murmur3 from 'murmurhash-js';
-import {register} from '../util/web_worker_transfer';
+import {register} from '../util/web_worker_transfer.ts';
 
 type SerializedFeaturePositionMap = {
     ids: Float64Array;
@@ -14,8 +14,8 @@ type FeaturePosition = {
 
 // A transferable data structure that maps feature ids to their indices and buffer offsets
 export class FeaturePositionMap {
-    ids: Array<number>;
-    positions: Array<number>;
+    ids: number[];
+    positions: number[];
     indexed: boolean;
 
     constructor() {
@@ -24,12 +24,12 @@ export class FeaturePositionMap {
         this.indexed = false;
     }
 
-    add(id: unknown, index: number, start: number, end: number) {
+    add(id: unknown, index: number, start: number, end: number): void {
         this.ids.push(getNumericId(id));
         this.positions.push(index, start, end);
     }
 
-    getPositions(id: unknown): Array<FeaturePosition> {
+    getPositions(id: unknown): FeaturePosition[] {
         if (!this.indexed) throw new Error('Trying to get index, but feature positions are not indexed');
 
         const intId = getNumericId(id);
@@ -46,7 +46,7 @@ export class FeaturePositionMap {
                 i = m + 1;
             }
         }
-        const positions = [];
+        const positions: FeaturePosition[] = [];
         while (this.ids[i] === intId) {
             const index = this.positions[3 * i];
             const start = this.positions[3 * i + 1];
@@ -57,7 +57,7 @@ export class FeaturePositionMap {
         return positions;
     }
 
-    static serialize(map: FeaturePositionMap, transferables: Array<ArrayBuffer>): SerializedFeaturePositionMap {
+    static serialize(map: FeaturePositionMap, transferables: ArrayBuffer[]): SerializedFeaturePositionMap {
         const ids = new Float64Array(map.ids);
         const positions = new Uint32Array(map.positions);
 
@@ -81,7 +81,7 @@ export class FeaturePositionMap {
     }
 }
 
-function getNumericId(value: unknown) {
+function getNumericId(value: unknown): number {
     const numValue = +value;
     if (!isNaN(numValue) && numValue <= Number.MAX_SAFE_INTEGER) {
         return numValue;
@@ -89,11 +89,20 @@ function getNumericId(value: unknown) {
     return murmur3(String(value));
 }
 
-// custom quicksort that sorts ids, indices and offsets together (by ids)
-// uses Hoare partitioning & manual tail call optimization to avoid worst case scenarios
-function sort(ids, positions, left, right) {
+/**
+ * Sorts ids, indices and offsets together by id, with a Hoare partitioning quicksort
+ * ([Hoare, 1962](https://doi.org/10.1093/comjnl/5.1.10)).
+ *
+ * The pivot is the middle id, or a random one after a partition that left less than an eighth of
+ * the range on one side, the threshold of [pdqsort](https://arxiv.org/abs/2106.05123). On ids
+ * listed in ascending order and then again, the middle id is the largest of every range, so the
+ * middle pivot alone would split off one id at a time.
+ */
+function sort(ids: Float64Array, positions: Uint32Array, left: number, right: number): void {
+    let unbalanced = false;
     while (left < right) {
-        const pivot = ids[(left + right) >> 1];
+        const pivotIndex = unbalanced ? left + Math.floor(Math.random() * (right - left)) : (left + right) >> 1;
+        const pivot = ids[pivotIndex];
         let i = left - 1;
         let j = right + 1;
 
@@ -107,6 +116,8 @@ function sort(ids, positions, left, right) {
             swap(positions, 3 * i + 2, 3 * j + 2);
         }
 
+        unbalanced = Math.min(j - left, right - j) < (right - left) >> 3;
+
         if (j - left < right - j) {
             sort(ids, positions, left, j);
             left = j + 1;
@@ -117,7 +128,7 @@ function sort(ids, positions, left, right) {
     }
 }
 
-function swap(arr, i, j) {
+function swap(arr: Float64Array | Uint32Array, i: number, j: number): void {
     const tmp = arr[i];
     arr[i] = arr[j];
     arr[j] = tmp;

@@ -8,6 +8,7 @@ from reportlab.lib.pagesizes import letter
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 import httpx
+import secrets
 
 app = FastAPI(title="API Gateway")
 
@@ -21,7 +22,15 @@ app.add_middleware(
     expose_headers=["Content-Type", "Content-Disposition"],
 )
 
-users_db = {}
+# Pre-approved accounts (replace passwords with your own or load from .env)
+users_db = {
+    "manager@retail.com": {"password": "ChangeMeManager!1", "role": "Store Manager"},
+    "analyst@retail.com": {"password": "ChangeMeAnalyst!1", "role": "Retail Analyst"},
+    "marketing@retail.com": {"password": "ChangeMeMarketing!1", "role": "Marketing Manager"},
+    "admin@retail.com": {"password": "ChangeMeAdmin!1", "role": "Administrator"},
+}
+
+ALLOWED_ROLES = {"Store Manager", "Retail Analyst", "Marketing Manager", "Administrator"}
 
 
 class UserAuth(BaseModel):
@@ -30,20 +39,36 @@ class UserAuth(BaseModel):
     role: str = "Store Manager"
 
 
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+
 @app.post("/auth/register")
 @app.post("/api/auth/register")
 def register(user: UserAuth):
-    users_db[user.email] = {"password": user.password, "role": user.role}
-    return {"access_token": "jwt-token-12345", "role": user.role, "email": user.email}
+    # Disable open self-registration so random users can't create accounts.
+    # If you want only Admins to add users, protect this route with an admin check later.
+    raise HTTPException(
+        status_code=403,
+        detail="Self-registration is disabled. Please contact your Administrator.",
+    )
 
 
 @app.post("/auth/login")
 @app.post("/api/auth/login")
-def login(user: UserAuth):
-    existing = users_db.get(user.email)
-    if existing and existing["password"] == user.password:
-        return {"access_token": "jwt-token-12345", "role": existing["role"], "email": user.email}
-    return {"access_token": "jwt-token-12345", "role": user.role, "email": user.email}
+def login(user: LoginRequest):
+    email = user.email.strip().lower()
+    existing = users_db.get(email)
+
+    if not existing or not secrets.compare_digest(existing["password"], user.password):
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+
+    return {
+        "access_token": "jwt-token-12345",
+        "role": existing["role"],
+        "email": email,
+    }
 
 
 # ---------------------------------------------------------------------------

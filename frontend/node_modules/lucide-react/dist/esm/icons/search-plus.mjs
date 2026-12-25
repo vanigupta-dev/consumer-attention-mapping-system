@@ -1,0 +1,17 @@
+import createLucideIcon from '../createLucideIcon.mjs';
+
+const __iconData = {
+  name: "search-plus",
+  size: 24,
+  node: [
+    ["path", { d: "M15 6h6", key: "1jlkvy" }],
+    ["path", { d: "M18 3v6", key: "x1uolp" }],
+    ["path", { d: "M18.766 12.926a8 8 0 1 1-6.519-9.828", key: "ckcow6" }],
+    ["path", { d: "m21 21-4.34-4.34", key: "14j7rj" }]
+  ]
+};
+__iconData.node;
+const SearchPlus = createLucideIcon(__iconData);
+
+export { __iconData, SearchPlus as default };
+//# sourceMappingURL=search-plus.mjs.map

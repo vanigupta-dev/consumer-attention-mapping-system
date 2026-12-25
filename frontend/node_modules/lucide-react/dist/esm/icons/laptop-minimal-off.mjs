@@ -1,0 +1,17 @@
+import createLucideIcon from '../createLucideIcon.mjs';
+
+const __iconData = {
+  name: "laptop-minimal-off",
+  size: 24,
+  node: [
+    ["path", { d: "M11 4h8a2 2 0 0 1 2 2v8", key: "1iwyiu" }],
+    ["path", { d: "M16 16H5a2 2 0 0 1-2-2V6a2 2 0 0 1 1-1.742", key: "j0n5eg" }],
+    ["path", { d: "m2 2 20 20", key: "1ooewy" }],
+    ["path", { d: "M2 20h18", key: "cfvd2e" }]
+  ]
+};
+__iconData.node;
+const LaptopMinimalOff = createLucideIcon(__iconData);
+
+export { __iconData, LaptopMinimalOff as default };
+//# sourceMappingURL=laptop-minimal-off.mjs.map
