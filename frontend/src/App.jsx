@@ -692,7 +692,10 @@ function MainDashboard() {
                             {Number(log.dwell_duration_sec ?? 0).toFixed(2)}
                           </td>
                           <td className="py-3 px-3 font-mono">
-                            {Number(log.gaze_duration_sec ?? 0).toFixed(2)}
+                            {log.gaze_duration_sec !== null &&
+                            log.gaze_duration_sec !== undefined
+                              ? Number(log.gaze_duration_sec).toFixed(2)
+                              : 'N/A'}
                           </td>
                           <td className="py-3 px-3">
                             <span

@@ -14,6 +14,7 @@ from app.core.db import SessionLocal
 from app.models.analytics import ShopperDwellLog
 import mediapipe as mp
 from mediapipe.tasks.python import BaseOptions
+from app.services.heatmap_overlay import LiveHeatmapOverlay
 from mediapipe.tasks.python.vision import FaceLandmarker, FaceLandmarkerOptions, RunningMode
 
 
@@ -189,6 +190,7 @@ class ThreadedVideoIngest:
         self.is_fallback_active = False
         self.is_live_source = self._looks_like_live_source(self.original_source)
         self.source_mode = determine_source_mode(self.original_source)
+        self.heatmap_overlay = LiveHeatmapOverlay(decay=0.985, radius=28, alpha=0.35)
 
         if zone_id is not None and zone_id in SPATIAL_PARAMS_DB:
             self.active_zone_id = zone_id
@@ -372,6 +374,8 @@ class ThreadedVideoIngest:
 
             # --- YOLO Person Detection & Tracking ---
             current_frame_tracks = set()
+            person_bboxes = []
+
             try:
                 results = self.model.track(
                     frame, persist=True, verbose=False, classes=[0]
@@ -386,6 +390,9 @@ class ThreadedVideoIngest:
                         track_id = int(box.id[0].item()) if box.id is not None else -1
                         if track_id == -1:
                             continue
+
+                        # Collect bbox for the live fading heatmap overlay
+                        person_bboxes.append((x1, y1, x2, y2))
 
                         cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
                         in_zone = is_inside_bbox((cx, cy), zone_bbox)
@@ -469,6 +476,9 @@ class ThreadedVideoIngest:
             for tid in expired_ids:
                 _, data = self.recently_closed.pop(tid)
                 self._commit_session_data(tid, data)
+
+            # Render live fading heatmap overlay under tracked shoppers
+            frame = self.heatmap_overlay.update_and_render(frame, person_bboxes)
 
             # Store latest annotated frame for /api/video/stream
             ok, jpeg_buffer = cv2.imencode(".jpg", frame)
@@ -568,7 +578,7 @@ class ThreadedVideoIngest:
                 enter_timestamp=enter_timestamp,
                 exit_timestamp=exit_timestamp,
                 dwell_duration_sec=round(dwell_sec, 2),
-                gaze_duration_sec=round(gaze_sec, 2),
+                gaze_duration_sec=round(gaze_sec, 2) if gaze_measurable else None,
                 gaze_measurable=gaze_measurable,
                 gaze_status=gaze_status,
                 face_detected_frames=face_detected_frames,
@@ -601,3 +611,5 @@ class ThreadedVideoIngest:
         if self._thread:
             self._thread.join(timeout=3)
         print("[VideoIngest] Stopped.")
+
+

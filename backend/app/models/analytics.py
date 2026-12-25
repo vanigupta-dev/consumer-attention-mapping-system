@@ -34,7 +34,7 @@ class ShopperDwellLog(Base):
     exit_timestamp = Column(DateTime(timezone=True), nullable=True)
 
     dwell_duration_sec = Column(Float, default=0.0)
-    gaze_duration_sec = Column(Float, default=0.0)
+    gaze_duration_sec = Column(Float, nullable=True)
     gaze_measurable = Column(Boolean, default=False, nullable=False)
     gaze_status = Column(String(32), default="not_measurable", nullable=False)  # "measured" | "not_measurable"
     face_detected_frames = Column(Integer, default=0, nullable=False)

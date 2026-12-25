@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.models.analytics import ShopperDwellLog
 from app.api import auth, store
 from app.models import analytics
+from sqlalchemy import text
 from app.services.video import ThreadedVideoIngest, SOURCE_TO_ZONE_ID
 from app.core.db import engine, Base, get_db
 
@@ -171,7 +172,43 @@ def get_recent_dwell_logs(
             for log in logs
         ]
     }
+@app.get("/api/analytics/insights", tags=["Analytics & Intelligence"])
+def get_manager_insights(db: Session = Depends(get_db)):
+    query = text("""
+        SELECT
+            zone_id,
+            COUNT(*) AS total_visits,
+            ROUND(AVG(dwell_duration_sec)::numeric, 2) AS avg_dwell_sec,
+            COUNT(gaze_duration_sec) FILTER (WHERE gaze_measurable = TRUE) AS gaze_samples,
+            ROUND(AVG(gaze_duration_sec) FILTER (WHERE gaze_measurable = TRUE)::numeric, 2) AS avg_gaze_sec,
+            ROUND(AVG(engagement_score)::numeric, 2) AS avg_score
+        FROM shopper_dwell_logs
+        GROUP BY zone_id
+        ORDER BY total_visits DESC;
+    """)
+    rows = db.execute(query).mappings().all()
+    insights = []
 
+    for r in rows:
+        zone_id = r["zone_id"]
+        visits = int(r["total_visits"] or 0)
+        avg_dwell = float(r["avg_dwell_sec"] or 0.0)
+        gaze_samples = int(r["gaze_samples"] or 0)
+        avg_gaze = float(r["avg_gaze_sec"]) if r["avg_gaze_sec"] is not None else None
+        gaze_ratio = (avg_gaze / avg_dwell) if (avg_gaze is not None and avg_dwell > 0) else None
+
+        if visits >= 5 and avg_dwell < 4.0:
+            text_out = f"Zone {zone_id}: High traffic ({visits}), low dwell ({avg_dwell}s). Add signage or relocate display."
+        elif avg_dwell >= 15.0 and gaze_ratio is not None and gaze_ratio >= 0.45:
+            text_out = f"Zone {zone_id}: Strong hook ({avg_dwell}s dwell, {int(gaze_ratio * 100)}% gaze). Good spot for upsells."
+        elif gaze_samples == 0:
+            text_out = f"Zone {zone_id}: Overhead camera mode active ({avg_dwell}s avg dwell, gaze N/A)."
+        else:
+            text_out = f"Zone {zone_id}: Steady baseline ({avg_dwell}s avg dwell across {visits} visits)."
+
+        insights.append({"zone_id": zone_id, "recommendation": text_out})
+
+    return {"insights": insights}
 
 class VideoSourceRequest(BaseModel):
     mode: str

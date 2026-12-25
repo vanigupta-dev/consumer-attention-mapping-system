@@ -40,6 +40,29 @@ Each role's PDF export (`/api/analytics/export/pdf?role=<role>`) is scoped to sh
 
 ---
 
+## Privacy-First Architecture
+
+This system is designed for **anonymous spatial analytics** without storing personally identifiable information (PII) or raw biometric data:
+
+- **Ephemeral In-Memory Processing:** Video frames and per-person crops are processed strictly in RAM via OpenCV, YOLOv8, and MediaPipe FaceLandmarker, then immediately discarded after JPEG encoding for the live stream.
+- **Zero Raw Video or Face Storage:** No recorded video clips, facial images, or landmark vectors are written to disk or persisted in PostgreSQL.
+- **Anonymous Aggregated Metrics Only:** Only anonymized session records (`session_id`, `track_id`, `zone_id`, dwell duration, gaze ratio, and engagement score) are stored in the `shopper_dwell_logs` table.
+- **Adaptive Gaze Handling:** For overhead CCTV views where faces are not visible, `gaze_duration_sec` is stored as `NULL` (with `gaze_measurable = FALSE`), ensuring privacy-friendly fallback to dwell-only scoring without distorting zone analytics.
+
+## Engineering Benchmarks & Configuration
+
+| Component | Configuration / Implementation | Purpose |
+| :--- | :--- | :--- |
+| **Person Detection & Tracking** | YOLOv8n (`yolov8n.pt`, class `0`) | Real-time bounding boxes & persistent `track_id` assignment |
+| **Head Pose & Gaze Estimation** | MediaPipe `FaceLandmarker` (per-person crop, `num_faces=1`) | Computes yaw angle via `cv2.solvePnP`; gaze threshold `< 20°` |
+| **Adaptive Attention Score** | `50% dwell + 50% gaze` (falls back to `100% dwell` if gaze N/A) | Prevents overhead cameras from penalizing zone scores |
+| **Session Anti-Split Logic** | `2.0s` grace period, `5.0s` re-entry cooldown, `1.5s` min dwell | Merges brief occlusions into a single shopper session |
+| **Live Spatial Heatmap** | `LiveHeatmapOverlay` (`decay=0.985`, `radius=28`, `alpha=0.35`) | Real-time fading thermal trail aligned to shoppers' feet |
+| **Actionable Insights API** | `GET /api/analytics/insights` (SQLAlchemy `text` aggregation) | Converts raw dwell/gaze SQL logs into store recommendations |
+| **Dashboard Auto-Refresh** | React `Recommendations` / `ManagerInsights` (`15s` polling) | Keeps zone insights synced with live PostgreSQL data |
+
+---
+
 ## Workspace Contributor
 
 To maintain strict project workflows and team branch boundaries, this workspace represents isolated feature tracking for:
