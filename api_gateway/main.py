@@ -1,4 +1,8 @@
 import io
+import os
+import bcrypt
+from sqlalchemy import create_engine, text
+from fastapi import HTTPException
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
@@ -11,6 +15,13 @@ import httpx
 import secrets
 
 app = FastAPI(title="API Gateway")
+DATABASE_URL = os.getenv(
+    "DATABASE_URL",
+    "postgresql://postgres:postgres@postgres:5432/cams_db",
+)
+engine = create_engine(DATABASE_URL)
+
+
 
 # Enable CORS
 app.add_middleware(
@@ -59,15 +70,22 @@ def register(user: UserAuth):
 @app.post("/api/auth/login")
 def login(user: LoginRequest):
     email = user.email.strip().lower()
-    existing = users_db.get(email)
+    with engine.connect() as conn:
+        row = conn.execute(
+            text("SELECT email, password_hash, role FROM users WHERE email = :email"),
+            {"email": email},
+        ).mappings().first()
 
-    if not existing or not secrets.compare_digest(existing["password"], user.password):
+    if not row or not bcrypt.checkpw(
+        user.password.encode("utf-8"),
+        row["password_hash"].encode("utf-8"),
+    ):
         raise HTTPException(status_code=401, detail="Invalid email or password")
 
     return {
         "access_token": "jwt-token-12345",
-        "role": existing["role"],
-        "email": email,
+        "role": row["role"],
+        "email": row["email"],
     }
 
 

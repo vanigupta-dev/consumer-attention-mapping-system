@@ -6,16 +6,16 @@ psycopg2-binary==2.9.9
 pymongo==4.6.2
 pyjwt==2.8.0
 email-validator>=2.0
-passlib[bcrypt]==4.0.1
+bcrypt>=4.0.1
 opencv-python-headless==4.9.0.80
 python-multipart
 numpy<2.0.0
-mediapipe==0.10.9
+mediapipe==0.10.15
 pymysql
 cryptography
 ultralytics
 python-dotenv
-protobuf>=3.11,<4.0.0
+protobuf>=4.25.3,<5.0.0
 reportlab
 pydantic[email]>=2.0
 

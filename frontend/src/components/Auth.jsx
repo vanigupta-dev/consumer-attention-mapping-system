@@ -138,21 +138,6 @@ export default function AuthModal() {
                 ? 'Register Account'
                 : 'Sign In to Portal'}
           </button>
-
-          <div className="text-center pt-1">
-            <button
-              type="button"
-              onClick={() => {
-                setIsRegister(!isRegister)
-                setError('')
-              }}
-              className="text-xs text-brand-accent hover:underline font-medium cursor-pointer"
-            >
-              {isRegister
-                ? 'Already have an account? Sign in'
-                : 'Need an account? Register here'}
-            </button>
-          </div>
         </form>
       </div>
     </div>
